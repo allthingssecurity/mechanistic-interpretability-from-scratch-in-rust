@@ -4,6 +4,7 @@ mod carry;
 mod copying;
 mod dice;
 mod direct;
+mod finder;
 mod halfway;
 mod looks;
 mod model;
@@ -15,6 +16,7 @@ mod swap;
 mod texts;
 mod tokens;
 mod twins;
+mod unmix;
 mod workers;
 
 use model::Model;
@@ -42,7 +44,8 @@ const HELP: &str = "jharokha, a window into a language model. Try:
   direct \"question\" \" answer\" \" other\"   which parts push the answer up?
   path                                   from the country to the answer
   squeeze 20 5 5                         20 things in 5 numbers
-  neurons                                what makes a neuron active?";
+  neurons                                what makes a neuron active?
+  unmix 16 40 64                         find 40 secret directions";
 
 /// The model, and the tokens that it reads and writes.
 struct Window {
@@ -100,6 +103,9 @@ fn command(words: &[&str]) -> Result<(), String> {
         ["neurons", wanted @ ..] => {
             let wanted = wanted.iter().map(|w| number(w)).collect::<Result<Vec<_>, _>>()?;
             Window::open()?.neurons(&wanted)?
+        }
+        ["unmix", width, secrets, features] => {
+            unmix::unmix(number(width)?, number(secrets)?, number(features)?)
         }
         ["ask"] => Window::open()?.ask()?,
         _ => println!("{HELP}"),
