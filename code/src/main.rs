@@ -7,6 +7,7 @@ mod direct;
 mod halfway;
 mod looks;
 mod model;
+mod path;
 mod sums;
 mod swap;
 mod tokens;
@@ -35,7 +36,8 @@ const HELP: &str = "jharokha, a window into a language model. Try:
   carry \"question\" \" answer\" \"question 2\" \" answer 2\"
                                          copy heads
   without 20-13 26-0                     switch heads off
-  direct \"question\" \" answer\" \" other\"   which parts push the answer up?";
+  direct \"question\" \" answer\" \" other\"   which parts push the answer up?
+  path                                   from the country to the answer";
 
 /// The model, and the tokens that it reads and writes.
 struct Window {
@@ -86,6 +88,7 @@ fn command(words: &[&str]) -> Result<(), String> {
                 heads.iter().map(|h| head_name(h)).collect::<Result<Vec<_>, _>>()?;
             Window::open()?.without(&heads)?;
         }
+        ["path"] => Window::open()?.path()?,
         ["ask"] => Window::open()?.ask()?,
         _ => println!("{HELP}"),
     }
