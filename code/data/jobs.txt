@@ -1,0 +1,43 @@
+an
+handles financial records|accountant
+plays parts in films|actor
+designs buildings|architect
+paints pictures|artist
+flies into space|astronaut
+studies the stars|astronomer
+writes books|author
+repairs the wiring in houses|electrician
+designs machines and bridges|engineer
+corrects texts for a newspaper|editor
+makes and sells glasses|optician
+draws the pictures for children's books|illustrator
+turns speech from one language into another|interpreter
+thinks up new machines|inventor
+digs up ancient cities|archaeologist
+sells things to the highest bidder|auctioneer
+plays the organ in a church|organist
+studies money and trade|economist
+travels to unknown lands|explorer
+arranges funerals|undertaker
+
+a
+bakes bread|baker
+cuts and sells meat|butcher
+makes things out of wood|carpenter
+cooks in a restaurant|chef
+looks after people's teeth|dentist
+solves crimes|detective
+grows crops and keeps cows|farmer
+puts out fires|firefighter
+looks after gardens|gardener
+cuts people's hair|hairdresser
+decides cases in court|judge
+looks after the books in a library|librarian
+does tricks on a stage|magician
+repairs cars|mechanic
+digs coal out of the ground|miner
+flies planes|pilot
+repairs water pipes|plumber
+makes suits to measure|tailor
+teaches children at school|teacher
+treats sick animals|vet

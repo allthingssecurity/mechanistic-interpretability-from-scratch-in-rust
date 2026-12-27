@@ -8,6 +8,7 @@ mod direct;
 mod features;
 mod finder;
 mod halfway;
+mod jobs;
 mod looks;
 mod model;
 mod neurons;
@@ -55,7 +56,8 @@ const HELP: &str = "jharokha, a window into a language model. Try:
                                          push the model
   probe moods                            can a direction tell happy from sad?
   active normal-1 2412 \"text\"            how strong is a feature at each word?
-  clamp normal-1 2412 0.4 20 \"text\"      hold one feature at a strength";
+  clamp normal-1 2412 0.4 20 \"text\"      hold one feature at a strength
+  jobs                                   \"a\" or \"an\"";
 
 /// The model, and the tokens that it reads and writes.
 struct Window {
@@ -152,6 +154,7 @@ fn command(words: &[&str]) -> Result<(), String> {
                 text,
             )?;
         }
+        ["jobs"] => Window::open()?.jobs()?,
         ["ask"] => Window::open()?.ask()?,
         _ => println!("{HELP}"),
     }
