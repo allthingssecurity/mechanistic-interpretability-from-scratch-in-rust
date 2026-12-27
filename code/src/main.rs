@@ -1,0 +1,126 @@
+//! jharokha: look inside a small language model.
+mod model;
+mod sums;
+mod tokens;
+mod workers;
+
+use model::Model;
+use sums::shares;
+use tokens::Tokens;
+
+const HELP: &str = "jharokha, a window into a language model. Try:
+  tokens \"The capital of France is\"      cut a text into tokens
+  next \"The capital of France is\"        what could come next?
+  write 12 \"The capital of France is\"    go on for 12 tokens
+  ask                                    24 small questions";
+
+/// The model, and the tokens that it reads and writes.
+struct Window {
+    model: Model,
+    tokens: Tokens,
+}
+
+fn main() {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    if let Err(problem) = command(&words) {
+        eprintln!("{problem}");
+        std::process::exit(1);
+    }
+}
+
+fn command(words: &[&str]) -> Result<(), String> {
+    match words {
+        ["tokens", text] => show_tokens(&read_tokens()?, text),
+        ["next", text] => Window::open()?.next(text),
+        ["write", count, text] => {
+            let count = count.parse().map_err(|_| format!("{count} isn't a number"))?;
+            Window::open()?.write(count, text);
+        }
+        ["ask"] => Window::open()?.ask()?,
+        _ => println!("{HELP}"),
+    }
+    Ok(())
+}
+
+/// The folder with the model: `model`, or the one that JHAROKHA_MODEL names.
+fn model_file(name: &str) -> String {
+    let folder = std::env::var("JHAROKHA_MODEL").unwrap_or("model".into());
+    format!("{folder}/{name}")
+}
+
+fn read_tokens() -> Result<Tokens, String> {
+    Tokens::read(&model_file("tokenizer.json")).map_err(|e| {
+        format!("{e}\nIs the model there? \"Before you start\" shows how to get it.")
+    })
+}
+
+fn show_tokens(tokens: &Tokens, text: &str) {
+    for id in tokens.cut(text) {
+        println!("{id:>7}  {:?}", tokens.text(&[id]));
+    }
+}
+
+/// The places in a list of scores, best score first.
+fn best_first(scores: &[f32]) -> Vec<usize> {
+    let mut places: Vec<usize> = (0..scores.len()).collect();
+    places.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
+    places
+}
+
+impl Window {
+    fn open() -> Result<Window, String> {
+        let tokens = read_tokens()?;
+        Ok(Window { model: Model::read(&model_file("model.safetensors"))?, tokens })
+    }
+
+    /// The ten best guesses for the next token.
+    fn next(&self, text: &str) {
+        let scores = self.model.run(&self.tokens.cut(text));
+        let shares = shares(&scores);
+        println!("  score   share  token");
+        for place in best_first(&scores).into_iter().take(10) {
+            let token = self.tokens.text(&[place as u32]);
+            println!("{:7.2} {:6.1}%  {token:?}", scores[place], 100.0 * shares[place]);
+        }
+    }
+
+    /// Take the best guess, put it behind the text, and ask again.
+    fn write(&self, count: usize, text: &str) {
+        let mut ids = self.tokens.cut(text);
+        for _ in 0..count {
+            let scores = self.model.run(&ids);
+            ids.push(best_first(&scores)[0] as u32);
+        }
+        println!("{}", self.tokens.text(&ids));
+    }
+
+    /// Where in the list of guesses is the answer that we want? And which token is first?
+    fn place(&self, question: &str, answer: &str) -> (usize, String) {
+        let guesses = best_first(&self.model.run(&self.tokens.cut(question)));
+        let wanted = self.tokens.cut(answer)[0] as usize;
+        let place = guesses.iter().position(|&guess| guess == wanted).unwrap() + 1;
+        (place, self.tokens.text(&[guesses[0] as u32]))
+    }
+
+    /// How many of our questions does the model get right?
+    fn ask(&self) -> Result<(), String> {
+        let file =
+            std::fs::read_to_string("data/questions.txt").map_err(|e| e.to_string())?;
+        let questions: Vec<_> =
+            file.lines().filter_map(|line| line.split_once('|')).collect();
+        let places = workers::for_each(&questions, |(q, a)| self.place(q, a));
+        for ((question, answer), (place, first)) in questions.iter().zip(&places) {
+            if *place == 1 {
+                println!("yes  {question}{answer}");
+            } else {
+                println!(
+                    "no   {question} ... {first:?} is first,{answer} is number {place}"
+                );
+            }
+        }
+        let right = places.iter().filter(|(place, _)| *place == 1).count();
+        println!("{right} of {} right", questions.len());
+        Ok(())
+    }
+}

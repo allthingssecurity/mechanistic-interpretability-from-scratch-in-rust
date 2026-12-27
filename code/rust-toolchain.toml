@@ -1,0 +1,5 @@
+# The compiler every chapter is built and tested with.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

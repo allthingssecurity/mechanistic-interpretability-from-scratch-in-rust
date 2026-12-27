@@ -1,0 +1,24 @@
+The capital of France is| Paris
+The capital of Italy is| Rome
+The capital of Japan is| Tokyo
+The capital of Germany is| Berlin
+The capital of Russia is| Moscow
+The capital of Spain is| Madrid
+The Eiffel Tower is in the city of| Paris
+The Colosseum is in the city of| Rome
+The Taj Mahal is in the country of| India
+The opposite of hot is| cold
+The opposite of up is| down
+The opposite of big is| small
+Monday, Tuesday, Wednesday,| Thursday
+January, February, March,| April
+one, two, three, four,| five
+The color of the sky is| blue
+The color of grass is| green
+The chemical symbol for gold is| Au
+The author of Romeo and Juliet is William| Shakespeare
+The largest planet in the solar system is| Jupiter
+The currency of Japan is the| yen
+The language spoken in Brazil is| Portuguese
+The capital of the state containing Dallas is| Austin
+The capital of the state containing Los Angeles is| Sacramento
