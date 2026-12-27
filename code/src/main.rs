@@ -1,5 +1,6 @@
 //! jharokha: look inside a small language model.
 mod adds;
+mod alarm;
 mod carry;
 mod clamp;
 mod copying;
@@ -10,6 +11,7 @@ mod finder;
 mod halfway;
 mod jobs;
 mod looks;
+mod lstm;
 mod model;
 mod neurons;
 mod path;
@@ -57,7 +59,8 @@ const HELP: &str = "jharokha, a window into a language model. Try:
   probe moods                            can a direction tell happy from sad?
   active normal-1 2412 \"text\"            how strong is a feature at each word?
   clamp normal-1 2412 0.4 20 \"text\"      hold one feature at a strength
-  jobs                                   \"a\" or \"an\"";
+  jobs                                   \"a\" or \"an\"
+  alarm                                  a pump, and why the alarm went off";
 
 /// The model, and the tokens that it reads and writes.
 struct Window {
@@ -155,6 +158,8 @@ fn command(words: &[&str]) -> Result<(), String> {
             )?;
         }
         ["jobs"] => Window::open()?.jobs()?,
+        ["alarm"] => alarm::alarm(),
+        ["alarm", "day"] => alarm::alarm_day(),
         ["ask"] => Window::open()?.ask()?,
         _ => println!("{HELP}"),
     }
