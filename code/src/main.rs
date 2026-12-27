@@ -7,9 +7,12 @@ mod direct;
 mod halfway;
 mod looks;
 mod model;
+mod neurons;
 mod path;
+mod squeeze;
 mod sums;
 mod swap;
+mod texts;
 mod tokens;
 mod twins;
 mod workers;
@@ -37,7 +40,9 @@ const HELP: &str = "jharokha, a window into a language model. Try:
                                          copy heads
   without 20-13 26-0                     switch heads off
   direct \"question\" \" answer\" \" other\"   which parts push the answer up?
-  path                                   from the country to the answer";
+  path                                   from the country to the answer
+  squeeze 20 5 5                         20 things in 5 numbers
+  neurons                                what makes a neuron active?";
 
 /// The model, and the tokens that it reads and writes.
 struct Window {
@@ -89,6 +94,13 @@ fn command(words: &[&str]) -> Result<(), String> {
             Window::open()?.without(&heads)?;
         }
         ["path"] => Window::open()?.path()?,
+        ["squeeze", things, numbers, percent] => {
+            squeeze::squeeze(number(things)?, number(numbers)?, number(percent)?)
+        }
+        ["neurons", wanted @ ..] => {
+            let wanted = wanted.iter().map(|w| number(w)).collect::<Result<Vec<_>, _>>()?;
+            Window::open()?.neurons(&wanted)?
+        }
         ["ask"] => Window::open()?.ask()?,
         _ => println!("{HELP}"),
     }

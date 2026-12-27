@@ -15,6 +15,9 @@ pub const HEADS: usize = 16;
 /// How many numbers each head works with.
 pub const HEAD: usize = 128;
 
+/// How many neurons the block of each layer has.
+pub const NEURONS: usize = 3072;
+
 /// Where in the model are we? The number is the layer.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Place {
