@@ -35,10 +35,12 @@ cargo run -q -- next "The capital of France is"
 | `ch13` | Push an idea | push the model with a direction, and hold a feature at a fixed value |
 | `ch14` | It has the word and still says "a" | does the model plan one word ahead? |
 | `ch15` | How the big labs look | no new code |
-| `ch16` | Why did the alarm go off? | a small network that watches a pump, and a look inside it |
+| `ch16` | Why did the alarm go off? | a small network that finds strange days on a motorway, and the cells that say why |
 
 ## Licence
 
 The practice text `code/data/books.txt` holds parts of eleven old books from [Project Gutenberg](https://www.gutenberg.org). They are in the public domain in the United States. In other countries, check your own rules.
+
+The traffic counts in `code/data/traffic.txt` are made from [Metro Interstate Traffic Volume](https://doi.org/10.24432/C5X60B) by John Hogue, UCI Machine Learning Repository, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). What was changed is written at the top of the file.
 
 The code has the MIT licence, see `LICENSE`. The model is [Qwen3-0.6B-Base](https://huggingface.co/Qwen/Qwen3-0.6B-Base) by the Qwen team, under Apache 2.0. It is not in this repository.

@@ -1,232 +1,299 @@
-//! A pump, an alarm, and the question why it went off.
+//! Strange days on a motorway, and why they are strange.
+use crate::best_first;
 use crate::dice::Dice;
-use crate::lstm::{CELLS, Copier, Day, SENSORS, STEPS};
-use crate::sums::{add_some, length, pairs};
-use crate::workers;
+use crate::lstm::{CELLS, Copier, Day};
 
-/// What can go wrong. A fault lasts from half hour 20 to 27.
-/// The number is the sensor that shows it: 0 is the load, 1 the temperature, 2 the vibration.
-const FAULTS: [(&str, usize); 4] = [
-    ("hot without load", 1),
-    ("shaking", 2),
-    ("stuck thermometer", 1),
-    ("load drops out", 0),
-];
-const HOURS: std::ops::Range<usize> = 20..28;
-
-/// A day of the pump, and the same day with a fault.
-fn day(dice: &mut Dice, fault: Option<usize>) -> (Day, Day) {
-    let mut any = |from: f32, to: f32| from + (to - from) * dice.roll(1000) as f32 / 1000.0;
-    // The load is low at night and has a hill during the day, not always at the same hour.
-    let (height, middle, width) = (any(0.6, 1.2), any(20.0, 30.0), any(5.0, 9.0));
-    let mut warm = 0.0;
-    let mut healthy = vec![];
-    for t in 0..STEPS {
-        let load =
-            height * (-((t as f32 - middle) / width).powi(2)).exp() + any(-0.03, 0.03);
-        // The pump gets warm slowly, and cools down slowly.
-        warm += 0.25 * (load - warm);
-        healthy.push([load, warm + any(-0.03, 0.03), 0.5 * load + any(-0.05, 0.05)]);
-    }
-    let mut sick = healthy.clone();
-    for t in HOURS {
-        match fault {
-            Some(0) => sick[t][1] += 0.6,
-            Some(1) => sick[t][2] += any(-0.7, 0.7),
-            Some(2) => sick[t][1] = healthy[HOURS.start][1],
-            Some(3) => sick[t][0] = 0.0,
-            _ => {}
-        }
-    }
-    (healthy, sick)
+/// A day from `data/traffic.txt`. The numbers are cars in one hour, 0 is 3,000 cars and 1 is 6,000.
+struct Date {
+    date: String,
+    weekday: String,
+    special: String,
+    cars: Day,
 }
 
-/// The mistake in the copy: for each half hour, for each sensor.
-fn mistakes(day: &Day, copy: &Day) -> Vec<[f32; SENSORS]> {
-    let one = |(a, b): (&[f32; SENSORS], &[f32; SENSORS])| {
-        let mut m = [0.0; SENSORS];
-        (0..SENSORS).for_each(|s| m[s] = (a[s] - b[s]) * (a[s] - b[s]));
-        m
+/// The holidays on which most people don't go to work.
+const BIG: [&str; 6] =
+    ["New", "Memorial", "Independence", "Labor", "Thanksgiving", "Christmas"];
+
+impl Date {
+    fn is_ordinary(&self) -> bool {
+        self.special == "-"
+    }
+    fn is_big(&self) -> bool {
+        BIG.iter().any(|name| self.special.starts_with(name))
+    }
+    fn is_working_day(&self) -> bool {
+        self.is_ordinary() && self.weekday != "Sat" && self.weekday != "Sun"
+    }
+    /// The network learns from the days before 2017, and is tested on those after.
+    fn is_old(&self) -> bool {
+        self.date.as_str() < "2017"
+    }
+}
+
+fn dates() -> Result<Vec<Date>, String> {
+    let text = std::fs::read_to_string("data/traffic.txt").map_err(|e| e.to_string())?;
+    let date = |line: &str| {
+        let mut words = line.split(' ').map(str::to_string);
+        let mut next = || words.next().ok_or("a line in data/traffic.txt is too short");
+        let (date, weekday, special) = (next()?, next()?, next()?);
+        let cars = words.map(|w| w.parse::<f32>().map(|n| n / 3000.0 - 1.0));
+        let cars = cars.collect::<Result<Day, _>>().map_err(|e| e.to_string())?;
+        Ok(Date { date, weekday, special, cars })
     };
-    day.iter().zip(copy).map(one).collect()
+    text.lines().filter(|l| !l.starts_with('#')).map(date).collect()
 }
 
-fn average(m: &[[f32; SENSORS]]) -> f32 {
-    m.iter().flatten().sum::<f32>() / (m.len() * SENSORS) as f32
+/// Cars from 5 to 9 in the morning, in one hour, on average.
+fn morning(day: &Day) -> f32 {
+    day[5..9].iter().map(|n| (n + 1.0) * 3000.0).sum::<f32>() / 4.0
+}
+
+fn mistake(day: &Day, copy: &Day) -> f32 {
+    day.iter().zip(copy).map(|(a, b)| (a - b) * (a - b)).sum::<f32>() / day.len() as f32
+}
+
+/// The number that has this part of the others below it.
+fn at(part: f32, numbers: impl Iterator<Item = f32>) -> f32 {
+    let mut all: Vec<f32> = numbers.collect();
+    all.sort_by(f32::total_cmp);
+    all[(all.len() as f32 * part) as usize]
 }
 
 /// A trained copier, and what is usual for it.
 struct Watch {
     copier: Copier,
-    /// A day with a larger mistake than this raises the alarm.
-    limit: f32,
-    /// The average of each cell on normal days, and how far it usually is from that.
-    average: Vec<f32>,
+    /// The usual value of each cell on working days and on Sundays.
+    work: Vec<f32>,
+    sunday: Vec<f32>,
+    /// Two of three working days are no further from the usual value than this.
     spread: Vec<f32>,
+    /// Two of 100 old days are above these limits.
+    copy_limit: f32,
+    cell_limit: f32,
+    /// The cells, sorted by what they do to the mornings of old Sundays.
+    order: Vec<usize>,
 }
 
 impl Watch {
-    fn train() -> Watch {
-        let mut dice = Dice(8);
+    fn train(dates: &[Date], seed: u64, talk: bool) -> Watch {
+        let old: Vec<&Date> =
+            dates.iter().filter(|d| d.is_ordinary() && d.is_old()).collect();
+        let mut dice = Dice(seed);
         let mut copier = Copier::new(&mut dice);
-        println!("  step   mistake");
-        copier.learn(3000, || (0..32).map(|_| day(&mut dice, None).0).collect());
-        // 400 new normal days show what is usual. Four of them may lie above the limit.
-        let days: Vec<Day> = (0..400).map(|_| day(&mut dice, None).0).collect();
-        let middles = workers::for_each(&days, |d| copier.read(d));
-        let mut all: Vec<f32> = days
-            .iter()
-            .zip(&middles)
-            .map(|(d, m)| average(&mistakes(d, &copier.write(m))))
-            .collect();
-        all.sort_by(f32::total_cmp);
-        let column = |k: usize| middles.iter().map(move |m| m[k]);
-        let average: Vec<f32> =
-            (0..CELLS).map(|k| column(k).sum::<f32>() / 400.0).collect();
-        let far =
-            |k: usize| column(k).map(|v| (v - average[k]).powi(2)).sum::<f32>() / 400.0;
-        let spread = (0..CELLS).map(|k| far(k).sqrt()).collect();
-        Watch { copier, limit: all[395], average, spread }
-    }
-
-    /// How far is each cell from its average, measured in usual distances?
-    fn odd(&self, middle: &[f32]) -> Vec<f32> {
-        let cells = middle.iter().zip(self.average.iter().zip(&self.spread));
-        cells.map(|(v, (a, s))| (v - a).abs() / s).collect()
-    }
-
-    /// Write the day from this middle. The mistake in the hours of the fault, and in the others.
-    fn judge(&self, day: &Day, middle: &[f32]) -> [f32; 3] {
-        let m = mistakes(day, &self.copier.write(middle));
-        let others = [&m[..HOURS.start], &m[HOURS.end..]].concat();
-        [average(&m), average(&m[HOURS]), average(&others)]
-    }
-}
-
-pub fn alarm() {
-    let watch = Watch::train();
-    println!("the alarm goes off above {:.4}\n", watch.limit);
-    let mut dice = Dice(1234);
-    println!("                     alarm     right sensor   cells out of range");
-    let mut faults = vec![];
-    for (f, (name, sensor)) in FAULTS.iter().enumerate() {
-        let days: Vec<(Day, Day)> = (0..200).map(|_| day(&mut dice, Some(f))).collect();
-        let (mut alarms, mut right, mut out) = (0, 0, 0);
-        for (_, sick) in &days {
-            let middle = watch.copier.read(sick);
-            let m = mistakes(sick, &watch.copier.write(&middle));
-            alarms += (average(&m) > watch.limit) as usize;
-            let of_sensor = |s: usize| m.iter().map(|row| row[s]).sum::<f32>();
-            let worst = (0..SENSORS).max_by(|&a, &b| of_sensor(a).total_cmp(&of_sensor(b)));
-            right += (worst == Some(*sensor)) as usize;
-            out += watch.odd(&middle).iter().filter(|o| **o > 3.0).count();
+        if talk {
+            println!("{} ordinary days to learn from\n  step   mistake", old.len());
         }
-        println!(
-            "{name:<18} {alarms:>3} of 200 {right:>8} of 200 {:>12.1} of {CELLS}",
-            out as f32 / 200.0
-        );
-        faults.push(days);
-    }
-
-    println!(
-        "\nmistake x 10000 with a changed middle      whole day   fault hours   other hours"
-    );
-    let days: Vec<&(Day, Day)> = faults.iter().flatten().collect();
-    // Each of these takes the middle of the sick day and of the healthy one, and changes the first.
-    type Change<'a> = &'a (dyn Fn(&mut [f32], &[f32], usize) + Sync);
-    let odd_cells = |middle: &[f32]| crate::best_first(&watch.odd(middle));
-    let tries: [(&str, Change); 5] = [
-        ("nothing changed", &|_, _, _| {}),
-        ("the 3 oddest cells to their average", &|m, _, _| {
-            odd_cells(m)[..3].iter().for_each(|&k| m[k] = watch.average[k])
-        }),
-        ("3 random cells to their average", &|m, _, i| {
-            let mut dice = Dice(i as u64 + 1);
-            let mut order: Vec<usize> = (0..CELLS).collect();
-            for _ in 0..3 {
-                let k = order.swap_remove(dice.roll(order.len()));
-                m[k] = watch.average[k];
-            }
-        }),
-        ("3 oddest cells from the healthy day", &|m, h, _| {
-            odd_cells(m)[..3].iter().for_each(|&k| m[k] = h[k])
-        }),
-        ("all cells from the healthy day", &|m, h, _| m.copy_from_slice(h)),
-    ];
-    let numbers: Vec<usize> = (0..days.len()).collect();
-    for (name, change) in tries {
-        let rows = workers::for_each(&numbers, |&i| {
-            let (healthy, sick) = days[i];
-            let mut middle = watch.copier.read(sick);
-            change(&mut middle, &watch.copier.read(healthy), i);
-            watch.judge(sick, &middle)
+        copier.learn(3000, talk, || {
+            (0..32).map(|_| old[dice.roll(old.len())].cars.clone()).collect()
         });
-        let cell = |k: usize| {
-            10_000.0 * rows.iter().map(|r| r[k]).sum::<f32>() / rows.len() as f32
+
+        let middles =
+            |days: &[&Date]| days.iter().map(|d| copier.read(&d.cars)).collect::<Vec<_>>();
+        let working: Vec<&Date> =
+            old.iter().filter(|d| d.is_working_day()).copied().collect();
+        let sundays: Vec<&Date> =
+            old.iter().filter(|d| d.weekday == "Sun").copied().collect();
+        let (on_work, on_sunday) = (middles(&working), middles(&sundays));
+        let usual = |m: &[Vec<f32>], k: usize| at(0.5, m.iter().map(|m| m[k]));
+        let work: Vec<f32> = (0..CELLS).map(|k| usual(&on_work, k)).collect();
+        let sunday = (0..CELLS).map(|k| usual(&on_sunday, k)).collect();
+        let far = |k: usize| at(0.67, on_work.iter().map(|m| (m[k] - work[k]).abs()));
+        let spread = (0..CELLS).map(|k| far(k).max(0.02)).collect();
+
+        let mut watch = Watch {
+            copier,
+            work,
+            sunday,
+            spread,
+            copy_limit: 0.0,
+            cell_limit: 0.0,
+            order: vec![],
         };
-        println!("{name:<38} {:>13.0} {:>13.0} {:>13.0}", cell(0), cell(1), cell(2));
+        watch.copy_limit = at(0.98, old.iter().map(|d| watch.copy_mistake(d)));
+        watch.cell_limit = at(0.98, working.iter().map(|d| watch.oddest(d).1));
+        let work = &watch.work;
+        let gain =
+            |k: usize| sundays.iter().map(|d| morning(&watch.clamped(d, &[k], work))).sum();
+        watch.order = best_first(&(0..CELLS).map(gain).collect::<Vec<f32>>());
+        watch
     }
-    kinds(&watch, &faults, &mut dice);
+
+    fn copy_mistake(&self, d: &Date) -> f32 {
+        mistake(&d.cars, &self.clamped(d, &[], &self.work))
+    }
+
+    /// How far is each cell from its value on working days, measured in usual distances?
+    fn odd(&self, d: &Date) -> Vec<f32> {
+        let middle = self.copier.read(&d.cars);
+        (0..CELLS).map(|k| (middle[k] - self.work[k]).abs() / self.spread[k]).collect()
+    }
+
+    fn oddest(&self, d: &Date) -> (usize, f32) {
+        let odd = self.odd(d);
+        let k = best_first(&odd)[0];
+        (k, odd[k])
+    }
+
+    /// Read a day, hold some cells at the given values, and write the day.
+    fn clamped(&self, d: &Date, cells: &[usize], values: &[f32]) -> Day {
+        let mut middle = self.copier.read(&d.cars);
+        cells.iter().for_each(|&k| middle[k] = values[k]);
+        self.copier.write(&middle)
+    }
 }
 
-/// One day with the fault "hot without load": the temperature, and two copies of it.
-pub fn alarm_day() {
-    let watch = Watch::train();
-    let (healthy, sick) = day(&mut Dice(77), Some(0));
-    let copy = watch.copier.write(&watch.copier.read(&sick));
-    let should = watch.copier.write(&watch.copier.read(&healthy));
-    println!("\nhalf hour   measured   copy   copy from the healthy middle");
-    for t in 0..STEPS {
-        println!("{t:>9} {:>10.2} {:>6.2} {:>9.2}", sick[t][1], copy[t][1], should[t][1]);
+/// The start that the book uses. It is seventh of the twelve in `twelve`.
+const SEED: u64 = 12;
+
+/// Which days raise the alarm?
+pub fn alarm() -> Result<(), String> {
+    let dates = dates()?;
+    let watch = Watch::train(&dates, SEED, true);
+    let new: Vec<&Date> = dates.iter().filter(|d| !d.is_old()).collect();
+    // The simple way, without a network: how far is a day from the average working day?
+    let working: Vec<&Date> =
+        dates.iter().filter(|d| d.is_old() && d.is_working_day()).collect();
+    let hour =
+        |h: usize| working.iter().map(|d| d.cars[h]).sum::<f32>() / working.len() as f32;
+    let average: Day = (0..24).map(hour).collect();
+    let simple_limit = at(0.98, working.iter().map(|d| mistake(&d.cars, &average)));
+
+    println!("\n2017 and 2018          days   bad copy   odd cell   far from average");
+    let count = |name: &str, group: &dyn Fn(&Date) -> bool| {
+        let group: Vec<&&Date> = new.iter().filter(|d| group(d)).collect();
+        let bad = group.iter().filter(|d| watch.copy_mistake(d) > watch.copy_limit).count();
+        let odd = group.iter().filter(|d| watch.oddest(d).1 > watch.cell_limit).count();
+        let far =
+            group.iter().filter(|d| mistake(&d.cars, &average) > simple_limit).count();
+        println!("{name:<22} {:>4} {bad:>10} {odd:>10} {far:>18}", group.len());
+    };
+    count("ordinary working days", &|d| d.is_working_day());
+    count("big holidays", &|d| d.is_big());
+    count("other special days", &|d| !d.is_ordinary() && !d.is_big());
+
+    println!("\nworst copies among the working days");
+    let mut worst: Vec<&&Date> = new.iter().filter(|d| d.is_working_day()).collect();
+    worst.sort_by(|a, b| watch.copy_mistake(b).total_cmp(&watch.copy_mistake(a)));
+    worst[..3].iter().for_each(|d| println!("  {} {}", d.date, d.weekday));
+    println!("working days with an odd cell");
+    let odd =
+        new.iter().filter(|d| d.is_working_day() && watch.oddest(d).1 > watch.cell_limit);
+    odd.for_each(|d| println!("  {} {}   cell {}", d.date, d.weekday, watch.oddest(d).0));
+    Ok(())
+}
+
+/// The cells on working days, on Sundays, and on the big holidays.
+pub fn cells() -> Result<(), String> {
+    let dates = dates()?;
+    let watch = Watch::train(&dates, SEED, false);
+    println!("cell   working day   usual distance   Sunday");
+    for k in 0..CELLS {
+        println!(
+            "{k:>4} {:>13.2} {:>16.2} {:>8.2}",
+            watch.work[k], watch.spread[k], watch.sunday[k]
+        );
+    }
+    println!(
+        "\n                                   oddest cell   usual distances away   (limit {:.1})",
+        watch.cell_limit
+    );
+    for d in dates.iter().filter(|d| !d.is_old() && !d.is_ordinary()) {
+        let (k, far) = watch.oddest(d);
+        let mark = if far > watch.cell_limit { "alarm" } else { "" };
+        let name: String = d.special.replace('_', " ").chars().take(25).collect();
+        println!("{} {} {name:<25} {k:>5} {far:>22.1}   {mark}", d.date, d.weekday);
+    }
+    Ok(())
+}
+
+/// The morning traffic in the copies of some days, with one cell after the other clamped.
+struct Mornings {
+    seen: f32,
+    copy: f32,
+    /// For every cell, in the order of the watch.
+    clamped: Vec<f32>,
+    all: f32,
+}
+
+fn mornings(watch: &Watch, days: &[&Date], values: &[f32]) -> Mornings {
+    let average = |f: &dyn Fn(&Date) -> f32| {
+        days.iter().map(|d| f(d)).sum::<f32>() / days.len() as f32
+    };
+    let with = |cells: &[usize]| average(&|d| morning(&watch.clamped(d, cells, values)));
+    Mornings {
+        seen: average(&|d| morning(&d.cars)),
+        copy: with(&[]),
+        clamped: watch.order.iter().map(|&k| with(&[k])).collect(),
+        all: with(&watch.order),
     }
 }
 
-/// Can the 16 cells tell which fault it was? For each fault we take the average change that it
-/// makes to the cells, on the first 100 days, and test on the other 100.
-fn kinds(watch: &Watch, faults: &[Vec<(Day, Day)>], dice: &mut Dice) {
-    let change = |(healthy, sick): &(Day, Day)| {
-        let mut change = watch.copier.read(sick);
-        add_some(&mut change, -1.0, &watch.copier.read(healthy));
-        // Cells that always move a lot must not drown the others.
-        change.iter().zip(&watch.spread).map(|(c, s)| c / s).collect::<Vec<f32>>()
-    };
-    let changes: Vec<Vec<Vec<f32>>> =
-        faults.iter().map(|days| workers::for_each(days, change)).collect();
-    let arrow = |days: &[&Vec<f32>]| {
-        let mut sum = vec![0.0; CELLS];
-        days.iter().for_each(|d| add_some(&mut sum, 1.0 / days.len() as f32, d));
-        sum
-    };
-    let right = |arrows: &[Vec<f32>]| {
-        let mut right = 0;
-        for (f, days) in changes.iter().enumerate() {
-            for d in &days[100..] {
-                let fit = |a: &Vec<f32>| pairs(a, d) / (length(a) * length(d));
-                let best = (0..arrows.len())
-                    .max_by(|&a, &b| fit(&arrows[a]).total_cmp(&fit(&arrows[b])));
-                right += (best == Some(f)) as usize;
-            }
-        }
-        right
-    };
-    let arrows: Vec<Vec<f32>> =
-        changes.iter().map(|d| arrow(&d[..100].iter().collect::<Vec<_>>())).collect();
-    println!(
-        "\nwhich fault? by the change in all 16 cells: {} of 400 right",
-        right(&arrows)
-    );
-    // The dull twin: the same, with the names of the faults mixed up.
-    let all: Vec<&Vec<f32>> = changes.iter().flat_map(|d| &d[..100]).collect();
-    let mixed: Vec<usize> = (0..20)
-        .map(|_| {
-            let some =
-                |_| arrow(&(0..100).map(|_| all[dice.roll(all.len())]).collect::<Vec<_>>());
-            right(&(0..FAULTS.len()).map(some).collect::<Vec<_>>())
-        })
-        .collect();
-    println!(
-        "with mixed-up names, 20 tries: {} on average, at most {}",
-        mixed.iter().sum::<usize>() / 20,
-        mixed.iter().max().unwrap()
-    );
+fn big_and_working(dates: &[Date]) -> [Vec<&Date>; 2] {
+    let new = || dates.iter().filter(|d| !d.is_old());
+    [new().filter(|d| d.is_big()).collect(), new().filter(|d| d.is_working_day()).collect()]
+}
+
+/// Clamp single cells on holidays to what is usual on working days, and the other way round.
+pub fn clamp() -> Result<(), String> {
+    let dates = dates()?;
+    let watch = Watch::train(&dates, SEED, false);
+    let [big, working] = big_and_working(&dates);
+    let holiday = mornings(&watch, &big, &watch.work);
+    let ordinary = mornings(&watch, &working, &watch.sunday);
+    println!("cars in an hour, 5 to 9 in the morning");
+    println!("                    10 holidays,     431 working days,");
+    println!("                    cell as on a     cell as on a");
+    println!("                    working day      Sunday");
+    let line = |name: &str, a: f32, b: f32| println!("{name:<16} {a:>12.0} {b:>16.0}");
+    line("counted", holiday.seen, ordinary.seen);
+    line("copy", holiday.copy, ordinary.copy);
+    for (i, k) in watch.order.iter().enumerate() {
+        line(&format!("cell {k} clamped"), holiday.clamped[i], ordinary.clamped[i]);
+    }
+    line("all clamped", holiday.all, ordinary.all);
+    Ok(())
+}
+
+/// One day by the hour: what was counted, the copy, and the copy with the first cell clamped.
+pub fn by_the_hour(date: &str) -> Result<(), String> {
+    let dates = dates()?;
+    let day =
+        dates.iter().find(|d| d.date == date).ok_or(format!("{date} isn't in the file"))?;
+    let watch = Watch::train(&dates, SEED, false);
+    let copy = watch.clamped(day, &[], &watch.work);
+    let clamped = watch.clamped(day, &watch.order[..1], &watch.work);
+    println!("hour   counted     copy   cell {} clamped", watch.order[0]);
+    for h in 0..24 {
+        let [a, b, c] = [&day.cars, &copy, &clamped].map(|d| (d[h] + 1.0) * 3000.0);
+        println!("{h:>4} {a:>9.0} {b:>8.0} {c:>16.0}");
+    }
+    Ok(())
+}
+
+/// Is it luck? Twelve networks from twelve random starts.
+pub fn twelve() -> Result<(), String> {
+    let dates = dates()?;
+    let [big, _] = big_and_working(&dates);
+    println!("         holidays        cars in the morning of a holiday");
+    println!("start    with alarm      copy   best cell clamped   other cells, average");
+    for seed in 1..=12 {
+        let watch = Watch::train(&dates, seed, false);
+        let alarms = big.iter().filter(|d| watch.oddest(d).1 > watch.cell_limit).count();
+        let m = mornings(&watch, &big, &watch.work);
+        let others = m.clamped[1..].iter().sum::<f32>() / (CELLS - 1) as f32;
+        println!(
+            "{seed:>5} {alarms:>7} of 10 {:>9.0} {:>19.0} {others:>22.0}",
+            m.copy, m.clamped[0]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn every_day_has_24_hours() {
+    let dates = dates().unwrap();
+    assert_eq!(dates.len(), 1491);
+    assert!(dates.iter().all(|d| d.cars.len() == 24));
+    assert_eq!(dates.iter().filter(|d| !d.is_old() && d.is_big()).count(), 10);
 }

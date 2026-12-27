@@ -60,7 +60,8 @@ const HELP: &str = "jharokha, a window into a language model. Try:
   active normal-1 2412 \"text\"            how strong is a feature at each word?
   clamp normal-1 2412 0.4 20 \"text\"      hold one feature at a strength
   jobs                                   \"a\" or \"an\"
-  alarm                                  a pump, and why the alarm went off";
+  alarm, alarm cells, alarm clamp        strange days on a motorway
+  alarm day 2017-11-23, alarm twelve     one day by the hour; twelve other starts";
 
 /// The model, and the tokens that it reads and writes.
 struct Window {
@@ -158,8 +159,11 @@ fn command(words: &[&str]) -> Result<(), String> {
             )?;
         }
         ["jobs"] => Window::open()?.jobs()?,
-        ["alarm"] => alarm::alarm(),
-        ["alarm", "day"] => alarm::alarm_day(),
+        ["alarm"] => alarm::alarm()?,
+        ["alarm", "cells"] => alarm::cells()?,
+        ["alarm", "clamp"] => alarm::clamp()?,
+        ["alarm", "day", date] => alarm::by_the_hour(date)?,
+        ["alarm", "twelve"] => alarm::twelve()?,
         ["ask"] => Window::open()?.ask()?,
         _ => println!("{HELP}"),
     }

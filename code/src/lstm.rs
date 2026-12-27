@@ -1,15 +1,14 @@
-//! A small network that reads a day of measurements, keeps 16 numbers, and writes the day again.
+//! A small network that reads a day of traffic, keeps 8 numbers, and writes the day again.
 use crate::dice::Dice;
 use crate::sums::{add_some, pairs};
 use crate::workers;
 
-/// How many sensors, measurements in a day, and cells in the notebook.
-pub const SENSORS: usize = 3;
-pub const STEPS: usize = 48;
-pub const CELLS: usize = 16;
+/// How many hours in a day, and cells in the notebook.
+pub const HOURS: usize = 24;
+pub const CELLS: usize = 8;
 
-/// A day: for every half hour, one number from each sensor.
-pub type Day = Vec<[f32; SENSORS]>;
+/// A day: one number for every hour.
+pub type Day = Vec<f32>;
 
 /// One notebook with its rules: a table for each of the four questions
 /// "keep?", "write?", "show?" and "what?".
@@ -86,7 +85,7 @@ impl Notebook {
     }
 }
 
-/// The reader, the writer, and a table that turns the writer's cells into measurements.
+/// The reader, the writer, and a rule that turns the writer's cells into a number.
 #[derive(Clone)]
 pub struct Copier {
     reader: Notebook,
@@ -100,13 +99,12 @@ impl Copier {
             let size = 1.0 / (cols as f32).sqrt();
             (0..rows).flat_map(|_| dice.like(&vec![size; cols])).collect::<Vec<f32>>()
         };
-        let reader =
-            Notebook { inputs: SENSORS, rules: table(4 * CELLS, SENSORS + CELLS + 1) };
+        let reader = Notebook { inputs: 1, rules: table(4 * CELLS, 1 + CELLS + 1) };
         let writer = Notebook { inputs: CELLS, rules: table(4 * CELLS, 2 * CELLS + 1) };
-        Copier { reader, writer, out: table(SENSORS, CELLS + 1) }
+        Copier { reader, writer, out: table(1, CELLS + 1) }
     }
 
-    /// Read a day. What is left are the 16 numbers in the middle.
+    /// Read a day. What is left are the 8 numbers in the middle.
     pub fn read(&self, day: &Day) -> Vec<f32> {
         self.read_steps(day).1
     }
@@ -114,11 +112,11 @@ impl Copier {
     fn read_steps(&self, day: &Day) -> (Vec<Step>, Vec<f32>) {
         let (mut notes, mut shown) = (vec![0.0; CELLS], vec![0.0; CELLS]);
         let steps =
-            day.iter().map(|x| self.reader.step(x, &mut notes, &mut shown)).collect();
+            day.iter().map(|x| self.reader.step(&[*x], &mut notes, &mut shown)).collect();
         (steps, shown)
     }
 
-    /// Write a day from the 16 numbers.
+    /// Write a day from the 8 numbers.
     pub fn write(&self, middle: &[f32]) -> Day {
         self.write_steps(middle).1
     }
@@ -126,11 +124,10 @@ impl Copier {
     fn write_steps(&self, middle: &[f32]) -> (Vec<(Step, Vec<f32>)>, Day) {
         let (mut notes, mut shown) = (vec![0.0; CELLS], vec![0.0; CELLS]);
         let (mut steps, mut day) = (vec![], vec![]);
-        for _ in 0..STEPS {
+        for _ in 0..HOURS {
             let step = self.writer.step(middle, &mut notes, &mut shown);
             let cells: Vec<f32> = shown.iter().copied().chain([1.0]).collect();
-            let mut row = self.out.chunks(CELLS + 1).map(|rule| pairs(rule, &cells));
-            day.push([0; SENSORS].map(|_| row.next().unwrap()));
+            day.push(pairs(&self.out, &cells));
             steps.push((step, cells));
         }
         (steps, day)
@@ -146,15 +143,12 @@ impl Copier {
         let mut mistake = 0.0;
         let (mut notes, mut shown) = (vec![0.0; CELLS], vec![0.0; CELLS]);
         let mut middle_slopes = vec![0.0; CELLS];
-        for t in (0..STEPS).rev() {
+        for t in (0..HOURS).rev() {
             let (step, cells) = &writing[t];
-            for s in 0..SENSORS {
-                let wrong = copy[t][s] - day[t][s];
-                mistake += wrong * wrong / (STEPS * SENSORS) as f32;
-                let rule = s * (CELLS + 1)..(s + 1) * (CELLS + 1);
-                add_some(&mut o[rule.clone()], wrong, cells);
-                add_some(&mut shown, wrong, &self.out[rule]);
-            }
+            let wrong = copy[t] - day[t];
+            mistake += wrong * wrong / HOURS as f32;
+            add_some(&mut o, wrong, cells);
+            add_some(&mut shown, wrong, &self.out);
             let inputs = self.writer.back(step, &mut notes, &mut shown, &mut w);
             add_some(&mut middle_slopes, 1.0, &inputs);
         }
@@ -166,7 +160,7 @@ impl Copier {
     }
 
     /// Learn from days. The steps are those of Adam, as in `finder.rs`.
-    pub fn learn(&mut self, steps: i32, mut days: impl FnMut() -> Vec<Day>) {
+    pub fn learn(&mut self, steps: i32, talk: bool, mut days: impl FnMut() -> Vec<Day>) {
         let size = self.reader.rules.len() + self.writer.rules.len() + self.out.len();
         let mut memory = vec![[0.0f32; 2]; size];
         for step in 1..=steps {
@@ -191,7 +185,7 @@ impl Copier {
                 *m = [0.9 * m[0] + 0.1 * slope, 0.999 * m[1] + 0.001 * slope * slope];
                 *number -= speed * (m[0] / early) / ((m[1] / late).sqrt() + 1e-8);
             }
-            if step % (steps / 5) == 0 {
+            if talk && step % (steps / 5) == 0 {
                 let mistake = results.iter().map(|r| r.0).sum::<f32>() / days.len() as f32;
                 println!("{step:>6}   {mistake:.4}");
             }
@@ -204,16 +198,15 @@ fn the_slopes_are_right() {
     let mut dice = Dice(2);
     let mut copier = Copier::new(&mut dice);
     let day: Day =
-        (0..STEPS).map(|t| [0.3, (t as f32 / 5.0).sin(), 0.1 * (t % 3) as f32]).collect();
+        (0..HOURS).map(|t| (t as f32 / 5.0).sin() + 0.1 * (t % 3) as f32).collect();
     let (_, slopes) = copier.slopes(&day);
     let mistake = |c: &Copier| {
         let copy = c.write(&c.read(&day));
-        let wrong =
-            copy.iter().flatten().zip(day.iter().flatten()).map(|(a, b)| (a - b) as f64);
+        let wrong = copy.iter().zip(&day).map(|(a, b)| (a - b) as f64);
         wrong.map(|w| w * w / 2.0).sum::<f64>()
     };
     // Change one rule a little, both ways, and see whether the mistake moves as the slope says.
-    for place in [0, 5, 130, 700] {
+    for place in [0, 5, 130, 300] {
         copier.reader.rules[place] += 0.01;
         let up = mistake(&copier);
         copier.reader.rules[place] -= 0.02;
