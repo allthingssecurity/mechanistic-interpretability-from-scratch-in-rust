@@ -1,10 +1,12 @@
 //! jharokha: look inside a small language model.
 mod adds;
+mod dice;
 mod halfway;
 mod model;
 mod sums;
 mod swap;
 mod tokens;
+mod twins;
 mod workers;
 
 use model::Model;
@@ -21,7 +23,8 @@ const HELP: &str = "jharokha, a window into a language model. Try:
   halfway \"The capital of France is\" \" Paris\"
                                          read the list after every layer
   swap \"question\" \" answer\" \"question 2\" \" answer 2\"
-                                         copy from the first into the second";
+                                         copy from the first into the second
+  twins 10                               swaps with dull twins, after layer 10";
 
 /// The model, and the tokens that it reads and writes.
 struct Window {
@@ -58,6 +61,7 @@ fn command(words: &[&str]) -> Result<(), String> {
             let window = Window::open()?;
             window.swap_map(&window.pair(from, a, into, b)?);
         }
+        ["twins", layer] => Window::open()?.twins(number(layer)?)?,
         ["ask"] => Window::open()?.ask()?,
         _ => println!("{HELP}"),
     }
