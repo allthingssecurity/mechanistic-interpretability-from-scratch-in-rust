@@ -1,5 +1,6 @@
 //! jharokha: look inside a small language model.
 mod adds;
+mod halfway;
 mod model;
 mod sums;
 mod tokens;
@@ -15,7 +16,9 @@ const HELP: &str = "jharokha, a window into a language model. Try:
   write 12 \"The capital of France is\"    go on for 12 tokens
   ask                                    24 small questions
   compare \" France\" \" Italy\"             which words have similar lists?
-  adds \"The capital of France is\"        what does each layer add?";
+  adds \"The capital of France is\"        what does each layer add?
+  halfway \"The capital of France is\" \" Paris\"
+                                         read the list after every layer";
 
 /// The model, and the tokens that it reads and writes.
 struct Window {
@@ -41,6 +44,9 @@ fn command(words: &[&str]) -> Result<(), String> {
         }
         ["compare", words @ ..] if words.len() > 1 => Window::open()?.compare(words),
         ["adds", text] => Window::open()?.adds(text),
+        ["halfway", text, answer] => Window::open()?.halfway(text, answer),
+        ["halfway", text] => Window::open()?.halfway_all(text),
+        ["halfway"] => Window::open()?.halfway_capitals()?,
         ["ask"] => Window::open()?.ask()?,
         _ => println!("{HELP}"),
     }
