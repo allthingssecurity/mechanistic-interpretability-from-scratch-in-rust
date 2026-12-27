@@ -131,6 +131,23 @@ impl Model {
         sums.map(|((a, b), (v, w))| (f32::from(*a) - f32::from(*b)) * v * w / size).sum()
     }
 
+    /// Hand over the seven large tables of every layer, one after the other.
+    pub fn tables(&mut self, change: &mut dyn FnMut(&mut Table)) {
+        for l in &mut self.layers {
+            for table in [
+                &mut l.query,
+                &mut l.key,
+                &mut l.value,
+                &mut l.join,
+                &mut l.gate,
+                &mut l.up,
+                &mut l.down,
+            ] {
+                change(table);
+            }
+        }
+    }
+
     /// Compare lists with the row of every token: one score for each token.
     pub fn scores(&self, lists: &[f32]) -> Vec<f32> {
         through(&self.words, &even_out_all(lists, &self.at_the_end))

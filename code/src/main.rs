@@ -4,6 +4,7 @@ mod carry;
 mod copying;
 mod dice;
 mod direct;
+mod features;
 mod finder;
 mod halfway;
 mod looks;
@@ -45,7 +46,9 @@ const HELP: &str = "jharokha, a window into a language model. Try:
   path                                   from the country to the answer
   squeeze 20 5 5                         20 things in 5 numbers
   neurons                                what makes a neuron active?
-  unmix 16 40 64                         find 40 secret directions";
+  unmix 16 40 64                         find 40 secret directions
+  collect normal, learn normal 4096 2000 1, judge normal-1, features normal-1
+                                         features";
 
 /// The model, and the tokens that it reads and writes.
 struct Window {
@@ -106,6 +109,17 @@ fn command(words: &[&str]) -> Result<(), String> {
         }
         ["unmix", width, secrets, features] => {
             unmix::unmix(number(width)?, number(secrets)?, number(features)?)
+        }
+        ["collect", name] => Window::open()?.collect(name)?,
+        ["learn", name, features, steps, seed] => {
+            features::learn(name, number(features)?, number(steps)?, number(seed)?)?
+        }
+        ["judge", name] => Window::open()?.judge(name)?,
+        ["same", one, two] => features::same(one, two)?,
+        ["split", small, large] => features::split(small, large)?,
+        ["features", name, wanted @ ..] => {
+            let wanted = wanted.iter().map(|w| number(w)).collect::<Result<Vec<_>, _>>()?;
+            Window::open()?.show_features(name, &wanted)?
         }
         ["ask"] => Window::open()?.ask()?,
         _ => println!("{HELP}"),

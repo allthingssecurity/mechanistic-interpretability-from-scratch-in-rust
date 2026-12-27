@@ -11,6 +11,13 @@ impl From<Half> for f32 {
     }
 }
 
+impl Half {
+    /// The nearest number that fits into 16 bits.
+    pub fn near(number: f32) -> Half {
+        Half(((number.to_bits() + 0x8000) >> 16) as u16)
+    }
+}
+
 /// A table of numbers from the model file, row after row.
 pub struct Table {
     pub rows: usize,

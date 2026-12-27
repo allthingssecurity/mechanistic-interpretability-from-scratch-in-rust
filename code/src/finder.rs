@@ -202,6 +202,18 @@ impl Finder {
 }
 
 impl Feature {
+    /// A feature that was trained before.
+    pub fn ready(threshold: f32, detector: &[f32], direction: &[f32]) -> Feature {
+        Feature {
+            detector: detector.to_vec(),
+            threshold,
+            direction: direction.to_vec(),
+            memory: vec![],
+            steps: 0,
+            silent: 0,
+        }
+    }
+
     /// Move every number a little, against its slope. The method is called Adam:
     /// it remembers the last slopes, and takes steps of about the same size everywhere.
     fn change(&mut self, slope: &[f32], speed: f32) {
