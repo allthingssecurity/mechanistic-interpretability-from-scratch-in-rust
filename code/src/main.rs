@@ -1,6 +1,7 @@
 //! jharokha: look inside a small language model.
 mod adds;
 mod carry;
+mod clamp;
 mod copying;
 mod dice;
 mod direct;
@@ -11,6 +12,7 @@ mod looks;
 mod model;
 mod neurons;
 mod path;
+mod push;
 mod squeeze;
 mod sums;
 mod swap;
@@ -48,7 +50,12 @@ const HELP: &str = "jharokha, a window into a language model. Try:
   neurons                                what makes a neuron active?
   unmix 16 40 64                         find 40 secret directions
   collect normal, learn normal 4096 2000 1, judge normal-1, features normal-1
-                                         features";
+                                         features
+  push moods 25 20 \"My week at work has been\"
+                                         push the model
+  probe moods                            can a direction tell happy from sad?
+  active normal-1 2412 \"text\"            how strong is a feature at each word?
+  clamp normal-1 2412 0.4 20 \"text\"      hold one feature at a strength";
 
 /// The model, and the tokens that it reads and writes.
 struct Window {
@@ -120,6 +127,30 @@ fn command(words: &[&str]) -> Result<(), String> {
         ["features", name, wanted @ ..] => {
             let wanted = wanted.iter().map(|w| number(w)).collect::<Result<Vec<_>, _>>()?;
             Window::open()?.show_features(name, &wanted)?
+        }
+        ["probe", name] => Window::open()?.probe(name)?,
+        ["push", name] => Window::open()?.push(name)?,
+        ["push", name, percent, count, text] => {
+            let percent =
+                percent.parse().map_err(|_| format!("{percent} isn't a number"))?;
+            Window::open()?.write_pushed(name, percent, number(count)?, text)?;
+        }
+        ["clamp-test", name, feature, strength, words @ ..] => {
+            let strength =
+                strength.parse().map_err(|_| format!("{strength} isn't a number"))?;
+            Window::open()?.clamp_test(name, number(feature)?, strength, words)?;
+        }
+        ["active", name, f, text] => Window::open()?.active(name, number(f)?, text)?,
+        ["clamp", name, feature, strength, count, text] => {
+            let strength =
+                strength.parse().map_err(|_| format!("{strength} isn't a number"))?;
+            Window::open()?.clamp(
+                name,
+                number(feature)?,
+                strength,
+                number(count)?,
+                text,
+            )?;
         }
         ["ask"] => Window::open()?.ask()?,
         _ => println!("{HELP}"),
