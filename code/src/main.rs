@@ -3,6 +3,7 @@ mod adds;
 mod halfway;
 mod model;
 mod sums;
+mod swap;
 mod tokens;
 mod workers;
 
@@ -18,7 +19,9 @@ const HELP: &str = "jharokha, a window into a language model. Try:
   compare \" France\" \" Italy\"             which words have similar lists?
   adds \"The capital of France is\"        what does each layer add?
   halfway \"The capital of France is\" \" Paris\"
-                                         read the list after every layer";
+                                         read the list after every layer
+  swap \"question\" \" answer\" \"question 2\" \" answer 2\"
+                                         copy from the first into the second";
 
 /// The model, and the tokens that it reads and writes.
 struct Window {
@@ -47,6 +50,14 @@ fn command(words: &[&str]) -> Result<(), String> {
         ["halfway", text, answer] => Window::open()?.halfway(text, answer),
         ["halfway", text] => Window::open()?.halfway_all(text),
         ["halfway"] => Window::open()?.halfway_capitals()?,
+        ["swap", from, a, into, b, layer, token] => {
+            let window = Window::open()?;
+            window.swap(&window.pair(from, a, into, b)?, number(layer)?, number(token)?);
+        }
+        ["swap", from, a, into, b] => {
+            let window = Window::open()?;
+            window.swap_map(&window.pair(from, a, into, b)?);
+        }
         ["ask"] => Window::open()?.ask()?,
         _ => println!("{HELP}"),
     }
