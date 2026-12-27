@@ -6,6 +6,8 @@ use std::io::{Read, Seek, SeekFrom};
 
 /// How many layers the model has.
 pub const LAYERS: usize = 28;
+/// How many tokens it can choose from.
+pub const VOCABULARY: usize = 151_936;
 /// How many numbers it keeps for each token.
 pub const WIDTH: usize = 1024;
 /// How many heads look around in each layer.
