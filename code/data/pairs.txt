@@ -1,0 +1,61 @@
+capitals
+The capital of France is| Paris
+The capital of Italy is| Rome
+The capital of Japan is| Tokyo
+The capital of Germany is| Berlin
+The capital of Russia is| Moscow
+The capital of Spain is| Madrid
+The capital of China is| Beijing
+The capital of Egypt is| Cairo
+The capital of Greece is| Athens
+The capital of Austria is| Vienna
+The capital of Portugal is| Lisbon
+The capital of Sweden is| Stockholm
+The capital of Norway is| Oslo
+The capital of Poland is| Warsaw
+The capital of Iran is| Tehran
+The capital of Iraq is| Baghdad
+The capital of Cuba is| Havana
+The capital of Peru is| Lima
+The capital of Kenya is| Nairobi
+The capital of Turkey is| Ankara
+The capital of Ireland is| Dublin
+The capital of Hungary is| Budapest
+The capital of Ukraine is| Kyiv
+The capital of Thailand is| Bangkok
+
+languages
+The people of France speak| French
+The people of Italy speak| Italian
+The people of Japan speak| Japanese
+The people of Germany speak| German
+The people of Russia speak| Russian
+The people of Spain speak| Spanish
+The people of China speak| Chinese
+The people of Greece speak| Greek
+The people of Portugal speak| Portuguese
+The people of Sweden speak| Swedish
+The people of Poland speak| Polish
+The people of Turkey speak| Turkish
+The people of Hungary speak| Hungarian
+The people of Thailand speak| Thai
+The people of Egypt speak| Arabic
+The people of Cuba speak| Spanish
+
+opposites
+The opposite of hot is| cold
+The opposite of big is| small
+The opposite of up is| down
+The opposite of black is| white
+The opposite of good is| bad
+The opposite of left is| right
+The opposite of old is| new
+The opposite of day is| night
+The opposite of open is| closed
+The opposite of fast is| slow
+The opposite of high is| low
+The opposite of rich is| poor
+The opposite of happy is| sad
+The opposite of wet is| dry
+The opposite of hard is| soft
+The opposite of strong is| weak

@@ -1,7 +1,9 @@
 //! jharokha: look inside a small language model.
 mod adds;
+mod carry;
 mod copying;
 mod dice;
+mod direct;
 mod halfway;
 mod looks;
 mod model;
@@ -29,7 +31,11 @@ const HELP: &str = "jharokha, a window into a language model. Try:
   twins 10                               swaps with dull twins, after layer 10
   look 20-13 \"The capital of France is\"
                                          what does head 13 of layer 20 look at?
-  copying                                the heads that copy";
+  copying                                the heads that copy
+  carry \"question\" \" answer\" \"question 2\" \" answer 2\"
+                                         copy heads
+  without 20-13 26-0                     switch heads off
+  direct \"question\" \" answer\" \" other\"   which parts push the answer up?";
 
 /// The model, and the tokens that it reads and writes.
 struct Window {
@@ -70,6 +76,16 @@ fn command(words: &[&str]) -> Result<(), String> {
         ["look", text] => Window::open()?.lookers(text),
         ["look", head, text] => Window::open()?.look(head_name(head)?, text),
         ["copying"] => Window::open()?.copying(),
+        ["direct", text, answer, other] => Window::open()?.direct(text, answer, other),
+        ["carry", from, a, into, b] => {
+            let window = Window::open()?;
+            window.carry(&window.pair(from, a, into, b)?);
+        }
+        ["without", heads @ ..] if !heads.is_empty() => {
+            let heads =
+                heads.iter().map(|h| head_name(h)).collect::<Result<Vec<_>, _>>()?;
+            Window::open()?.without(&heads)?;
+        }
         ["ask"] => Window::open()?.ask()?,
         _ => println!("{HELP}"),
     }

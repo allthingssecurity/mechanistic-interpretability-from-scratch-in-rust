@@ -112,6 +112,22 @@ impl Model {
         lists
     }
 
+    /// What one head adds to a list: its numbers go through the table `join`, without the others.
+    pub fn brings(&self, (layer, head): (usize, usize), numbers: &[f32]) -> Vec<f32> {
+        let mut all = vec![0.0; HEADS * HEAD];
+        all[head * HEAD..][..HEAD].copy_from_slice(numbers);
+        through(&self.layers[layer].join, &all)
+    }
+
+    /// How far does this part of the last list push one token ahead of another?
+    /// The part is evened out by the size of the whole list, as the model does it.
+    pub fn push(&self, part: &[f32], end: &[f32], one: u32, other: u32) -> f32 {
+        let size = (pairs(end, end) / WIDTH as f32 + 1e-6).sqrt();
+        let rows = self.words.row(one as usize).iter().zip(self.words.row(other as usize));
+        let sums = rows.zip(part.iter().zip(&self.at_the_end));
+        sums.map(|((a, b), (v, w))| (f32::from(*a) - f32::from(*b)) * v * w / size).sum()
+    }
+
     /// Compare lists with the row of every token: one score for each token.
     pub fn scores(&self, lists: &[f32]) -> Vec<f32> {
         through(&self.words, &even_out_all(lists, &self.at_the_end))
