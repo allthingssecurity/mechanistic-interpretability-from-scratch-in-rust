@@ -2,6 +2,7 @@
 mod adds;
 mod dice;
 mod halfway;
+mod looks;
 mod model;
 mod sums;
 mod swap;
@@ -24,7 +25,9 @@ const HELP: &str = "jharokha, a window into a language model. Try:
                                          read the list after every layer
   swap \"question\" \" answer\" \"question 2\" \" answer 2\"
                                          copy from the first into the second
-  twins 10                               swaps with dull twins, after layer 10";
+  twins 10                               swaps with dull twins, after layer 10
+  look 20-13 \"The capital of France is\"
+                                         what does head 13 of layer 20 look at?";
 
 /// The model, and the tokens that it reads and writes.
 struct Window {
@@ -62,6 +65,8 @@ fn command(words: &[&str]) -> Result<(), String> {
             window.swap_map(&window.pair(from, a, into, b)?);
         }
         ["twins", layer] => Window::open()?.twins(number(layer)?)?,
+        ["look", text] => Window::open()?.lookers(text),
+        ["look", head, text] => Window::open()?.look(head_name(head)?, text),
         ["ask"] => Window::open()?.ask()?,
         _ => println!("{HELP}"),
     }
@@ -70,6 +75,18 @@ fn command(words: &[&str]) -> Result<(), String> {
 
 fn number(word: &str) -> Result<usize, String> {
     word.parse().map_err(|_| format!("{word} isn't a number"))
+}
+
+/// A head is written as its layer and its number: 20-13.
+fn head_name(word: &str) -> Result<(usize, usize), String> {
+    let (layer, head) =
+        word.split_once('-').ok_or(format!("{word}: write a head like 20-13"))?;
+    let (layer, head) = (number(layer)?, number(head)?);
+    if layer < model::LAYERS && head < model::HEADS {
+        Ok((layer, head))
+    } else {
+        Err(format!("{word}: layers go from 0 to 27, and heads from 0 to 15"))
+    }
 }
 
 /// The folder with the model: `model`, or the one that JHAROKHA_MODEL names.
