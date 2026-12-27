@@ -1,34 +1,44 @@
 //! The arithmetic of the model: long rows of small sums.
 
-/// A table of numbers from the model file, row after row. Each number
-/// is stored in 16 bits, which is half of an `f32`.
+/// A number stored in 16 bits, which is half of an `f32`.
+#[derive(Clone, Copy)]
+pub struct Half(pub u16);
+
+impl From<Half> for f32 {
+    /// The missing half is filled with zeros.
+    fn from(half: Half) -> f32 {
+        f32::from_bits((half.0 as u32) << 16)
+    }
+}
+
+/// A table of numbers from the model file, row after row.
 pub struct Table {
     pub rows: usize,
     pub cols: usize,
-    pub numbers: Vec<u16>,
+    pub numbers: Vec<Half>,
 }
 
 impl Table {
-    pub fn row(&self, r: usize) -> &[u16] {
+    pub fn row(&self, r: usize) -> &[Half] {
         &self.numbers[r * self.cols..(r + 1) * self.cols]
     }
 }
 
-/// The missing half of the `f32` is filled with zeros.
-pub fn widen(half: u16) -> f32 {
-    f32::from_bits((half as u32) << 16)
+/// Put every list in `x` through the table.
+pub fn through(table: &Table, x: &[f32]) -> Vec<f32> {
+    multiply(&table.numbers, table.cols, x)
 }
 
-/// Put every list in `x` through the table. A row and a list are multiplied
-/// pair by pair and added up, and each row gives one number of the answer.
-/// It works on four rows and four lists at a time, because that is faster.
-pub fn through(table: &Table, x: &[f32]) -> Vec<f32> {
-    let (rows, lists) = (table.rows, x.len() / table.cols);
-    let list = |t: usize| &x[t * table.cols..(t + 1) * table.cols];
+/// A row and a list are multiplied pair by pair and added up, and each row gives one number
+/// of the answer. It works on four rows and four lists at a time, because that is faster.
+pub fn multiply<N: Copy + Into<f32>>(table: &[N], cols: usize, x: &[f32]) -> Vec<f32> {
+    let (rows, lists) = (table.len() / cols, x.len() / cols);
+    let row = |r: usize| &table[r * cols..(r + 1) * cols];
+    let list = |t: usize| &x[t * cols..(t + 1) * cols];
     let mut out = vec![0.0; lists * rows];
     for r in (0..rows).step_by(4) {
         // At the end there may be fewer than four left. Then the last one is repeated.
-        let four_rows = [0, 1, 2, 3].map(|i| table.row((r + i).min(rows - 1)));
+        let four_rows = [0, 1, 2, 3].map(|i| row((r + i).min(rows - 1)));
         for t in (0..lists).step_by(4) {
             let four_lists = [0, 1, 2, 3].map(|i| list((t + i).min(lists - 1)));
             let sums = sixteen_sums(four_rows, four_lists);
@@ -43,8 +53,8 @@ pub fn through(table: &Table, x: &[f32]) -> Vec<f32> {
 }
 
 /// The sums of four rows with four lists, side by side. The length of a row
-/// can be divided by four in every table of this model.
-fn sixteen_sums(rows: [&[u16]; 4], lists: [&[f32]; 4]) -> [[f32; 4]; 4] {
+/// can be divided by four in every table of this book.
+fn sixteen_sums<N: Copy + Into<f32>>(rows: [&[N]; 4], lists: [&[f32]; 4]) -> [[f32; 4]; 4] {
     let n = rows[0].len() / 4;
     let rows = rows.map(|r| &r.as_chunks::<4>().0[..n]);
     let lists = lists.map(|l| &l.as_chunks::<4>().0[..n]);
@@ -52,7 +62,7 @@ fn sixteen_sums(rows: [&[u16]; 4], lists: [&[f32]; 4]) -> [[f32; 4]; 4] {
     for j in 0..n {
         let x = lists.map(|l| l[j]);
         for (row, line) in rows.iter().zip(&mut sums) {
-            let w = row[j].map(widen);
+            let w: [f32; 4] = row[j].map(|n| n.into());
             for (x, sum) in x.iter().zip(line) {
                 for i in 0..4 {
                     sum[i] = add_product(sum[i], w[i], x[i]);
@@ -70,6 +80,23 @@ fn add_product(sum: f32, a: f32, b: f32) -> f32 {
         a.mul_add(b, sum)
     } else {
         sum + a * b
+    }
+}
+
+/// Multiply two lists pair by pair, and add up.
+pub fn pairs(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// The length of a list, if we think of it as an arrow.
+pub fn length(list: &[f32]) -> f32 {
+    pairs(list, list).sqrt()
+}
+
+/// Add `strength` times the list `more`.
+pub fn add_some(list: &mut [f32], strength: f32, more: &[f32]) {
+    for (a, b) in list.iter_mut().zip(more) {
+        *a += strength * b;
     }
 }
 
@@ -96,7 +123,7 @@ mod tests {
     #[test]
     fn a_table_with_leftover_rows_and_lists() {
         let number = |i: usize| (i % 7) as f32 - 3.0;
-        let half = |v: f32| (v.to_bits() >> 16) as u16;
+        let half = |v: f32| Half((v.to_bits() >> 16) as u16);
         let (rows, cols, lists) = (6, 8, 5);
         let table = Table {
             rows,

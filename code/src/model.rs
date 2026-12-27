@@ -1,5 +1,5 @@
 //! The language model: read its numbers from the file, and run it on some tokens.
-use crate::sums::{Table, even_out, shares, through, widen};
+use crate::sums::{Half, Table, add_some, even_out, pairs, shares, through};
 use serde_json::Value;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -12,6 +12,28 @@ pub const WIDTH: usize = 1024;
 pub const HEADS: usize = 16;
 /// How many numbers each head works with.
 pub const HEAD: usize = 128;
+
+/// Where in the model are we? The number is the layer.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Place {
+    /// The lists as they come out of the table of words.
+    Start,
+    /// How much each head looks at each token: for every token, 16 rows of shares.
+    Attention(usize),
+    /// What each head brings along: for every token, 16 times 128 numbers.
+    Heads(usize),
+    /// What the 16 heads add to the lists.
+    Fetched(usize),
+    /// The answers of the 3,072 neurons in the block, for every token.
+    Neurons(usize),
+    /// What the block adds to the lists.
+    WorkedOut(usize),
+    /// The lists at the end of the layer.
+    After(usize),
+}
+
+/// A function that is called at every place.
+pub type Look<'a> = &'a mut dyn FnMut(Place, &mut [f32]);
 
 struct Layer {
     before_heads: Vec<f32>,
@@ -61,27 +83,44 @@ impl Model {
 
     /// Run the model. The answer is one score for every token that could come next.
     pub fn run(&self, tokens: &[u32]) -> Vec<f32> {
-        let row = |&t: &u32| self.words.row(t as usize).iter().map(|&n| widen(n));
-        let mut lists: Vec<f32> = tokens.iter().flat_map(row).collect();
-        for layer in &self.layers {
-            let fetched = layer.look_around(&lists);
-            add(&mut lists, &fetched);
-            let worked_out = layer.work_alone(&lists);
-            add(&mut lists, &worked_out);
-        }
+        self.run_with(tokens, &mut |_, _| {})
+    }
+
+    /// The same, but stop at every place on the way. `look` may read the numbers there,
+    /// and it may change them.
+    pub fn run_with(&self, tokens: &[u32], look: Look) -> Vec<f32> {
+        let lists = self.lists(tokens, LAYERS, look);
         self.scores(&lists[lists.len() - WIDTH..])
     }
 
-    /// Compare a list with the row of every token.
-    fn scores(&self, list: &[f32]) -> Vec<f32> {
-        through(&self.words, &even_out(list, &self.at_the_end))
+    /// The lists of all tokens after the first `layers` layers.
+    pub fn lists(&self, tokens: &[u32], layers: usize, look: Look) -> Vec<f32> {
+        let row = |&t: &u32| self.words.row(t as usize).iter().map(|&n| f32::from(n));
+        let mut lists: Vec<f32> = tokens.iter().flat_map(row).collect();
+        look(Place::Start, &mut lists);
+        for (l, layer) in self.layers[..layers].iter().enumerate() {
+            let mut fetched = layer.look_around(&lists, l, look);
+            look(Place::Fetched(l), &mut fetched);
+            add_some(&mut lists, 1.0, &fetched);
+            let mut worked_out = layer.work_alone(&lists, l, look);
+            look(Place::WorkedOut(l), &mut worked_out);
+            add_some(&mut lists, 1.0, &worked_out);
+            look(Place::After(l), &mut lists);
+        }
+        lists
+    }
+
+    /// Compare lists with the row of every token: one score for each token.
+    pub fn scores(&self, lists: &[f32]) -> Vec<f32> {
+        through(&self.words, &even_out_all(lists, &self.at_the_end))
     }
 }
 
 impl Layer {
     /// The first half of a layer: 16 heads fetch something from the tokens so far.
-    fn look_around(&self, lists: &[f32]) -> Vec<f32> {
+    fn look_around(&self, lists: &[f32], layer: usize, look: Look) -> Vec<f32> {
         let lists = even_out_all(lists, &self.before_heads);
+        let tokens = lists.len() / WIDTH;
         let ready = |table: &Table, size: &[f32]| {
             let mut all = even_out_all(&through(table, &lists), size);
             let per_token = table.rows / HEAD;
@@ -93,47 +132,46 @@ impl Layer {
         let query = ready(&self.query, &self.query_size);
         let key = ready(&self.key, &self.key_size);
         let value = through(&self.value, &lists);
-        let mut fetched = vec![0.0; query.len()];
-        for (i, out) in fetched.as_chunks_mut::<HEAD>().0.iter_mut().enumerate() {
+        // Two heads share their keys and values.
+        let place = |token: usize, head: usize| (token * HEADS / 2 + head / 2) * HEAD;
+
+        // How well does each query fit each key? A token looks at itself and at those before it.
+        let mut attention = vec![0.0; tokens * HEADS * tokens];
+        for (i, row) in attention.chunks_exact_mut(tokens).enumerate() {
             let (token, head) = (i / HEADS, i % HEADS);
-            // Two heads share their keys and values.
-            let place = |t: usize| (t * HEADS / 2 + head / 2) * HEAD;
             let query = &query[i * HEAD..][..HEAD];
-            let score = |t| pairs(query, &key[place(t)..][..HEAD]) / (HEAD as f32).sqrt();
-            // A token can look at itself and at those before it.
-            let attention = shares(&(0..=token).map(score).collect::<Vec<f32>>());
-            for (t, share) in attention.iter().enumerate() {
-                for (o, v) in out.iter_mut().zip(&value[place(t)..]) {
-                    *o += share * v;
-                }
+            let score =
+                |t| pairs(query, &key[place(t, head)..][..HEAD]) / (HEAD as f32).sqrt();
+            let scores: Vec<f32> = (0..=token).map(score).collect();
+            row[..=token].copy_from_slice(&shares(&scores));
+        }
+        look(Place::Attention(layer), &mut attention);
+
+        // Each head mixes the values, in these shares.
+        let mut mixed = vec![0.0; tokens * HEADS * HEAD];
+        for (i, out) in mixed.as_chunks_mut::<HEAD>().0.iter_mut().enumerate() {
+            for (t, share) in attention[i * tokens..][..=i / HEADS].iter().enumerate() {
+                add_some(out, *share, &value[place(t, i % HEADS)..]);
             }
         }
-        through(&self.join, &fetched)
+        look(Place::Heads(layer), &mut mixed);
+        through(&self.join, &mixed)
     }
 
     /// The second half: each token on its own, through 3,072 switches.
-    fn work_alone(&self, lists: &[f32]) -> Vec<f32> {
+    fn work_alone(&self, lists: &[f32], layer: usize, look: Look) -> Vec<f32> {
         let lists = even_out_all(lists, &self.before_block);
         let gate = through(&self.gate, &lists);
         let mut inner = through(&self.up, &lists);
         for (n, g) in inner.iter_mut().zip(&gate) {
             *n *= g / (1.0 + (-g).exp());
         }
+        look(Place::Neurons(layer), &mut inner);
         through(&self.down, &inner)
     }
 }
 
-fn add(lists: &mut [f32], more: &[f32]) {
-    for (a, b) in lists.iter_mut().zip(more) {
-        *a += b;
-    }
-}
-
 /// Multiply two lists pair by pair, and add up.
-fn pairs(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
-}
-
 fn even_out_all(lists: &[f32], weights: &[f32]) -> Vec<f32> {
     lists.chunks_exact(weights.len()).flat_map(|list| even_out(list, weights)).collect()
 }
@@ -193,13 +231,13 @@ impl ModelFile {
             .read_exact(&mut bytes)
             .map_err(|_| "the model file is cut short".to_string())?;
         let numbers =
-            bytes.as_chunks::<2>().0.iter().map(|&b| u16::from_le_bytes(b)).collect();
+            bytes.as_chunks::<2>().0.iter().map(|&b| Half(u16::from_le_bytes(b))).collect();
         Ok(Table { rows, cols, numbers })
     }
 }
 
 impl Table {
     fn widened(&self) -> Vec<f32> {
-        self.numbers.iter().map(|&n| widen(n)).collect()
+        self.numbers.iter().map(|&n| f32::from(n)).collect()
     }
 }

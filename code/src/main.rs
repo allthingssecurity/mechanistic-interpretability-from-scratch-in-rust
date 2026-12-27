@@ -1,4 +1,5 @@
 //! jharokha: look inside a small language model.
+mod adds;
 mod model;
 mod sums;
 mod tokens;
@@ -12,7 +13,9 @@ const HELP: &str = "jharokha, a window into a language model. Try:
   tokens \"The capital of France is\"      cut a text into tokens
   next \"The capital of France is\"        what could come next?
   write 12 \"The capital of France is\"    go on for 12 tokens
-  ask                                    24 small questions";
+  ask                                    24 small questions
+  compare \" France\" \" Italy\"             which words have similar lists?
+  adds \"The capital of France is\"        what does each layer add?";
 
 /// The model, and the tokens that it reads and writes.
 struct Window {
@@ -34,13 +37,18 @@ fn command(words: &[&str]) -> Result<(), String> {
         ["tokens", text] => show_tokens(&read_tokens()?, text),
         ["next", text] => Window::open()?.next(text),
         ["write", count, text] => {
-            let count = count.parse().map_err(|_| format!("{count} isn't a number"))?;
-            Window::open()?.write(count, text);
+            Window::open()?.write(number(count)?, text);
         }
+        ["compare", words @ ..] if words.len() > 1 => Window::open()?.compare(words),
+        ["adds", text] => Window::open()?.adds(text),
         ["ask"] => Window::open()?.ask()?,
         _ => println!("{HELP}"),
     }
     Ok(())
+}
+
+fn number(word: &str) -> Result<usize, String> {
+    word.parse().map_err(|_| format!("{word} isn't a number"))
 }
 
 /// The folder with the model: `model`, or the one that JHAROKHA_MODEL names.
